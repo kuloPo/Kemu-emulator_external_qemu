@@ -156,6 +156,17 @@ TEST(AdbHostListener, reset) {
     EXPECT_EQ(-1, testListener.port());
 }
 
+TEST(AdbHostListener, rejectsPortOccupiedOnlyOnIPv6) {
+    ScopedSocket occupied(base::socketTcp6LoopbackServer(0));
+    if (!occupied.valid()) GTEST_SKIP() << "IPv6 loopback unavailable";
+    const int port = base::socketGetPort(occupied.get());
+    AdbHostListener listener;
+    EXPECT_FALSE(listener.reset(port));
+    EXPECT_EQ(-1, listener.port());
+    occupied.close();
+    EXPECT_TRUE(listener.reset(port));
+}
+
 TEST(AdbHostListener, startListening) {
     TestAdbGuestAgent testAgent(1);
     AdbHostListener testListener;

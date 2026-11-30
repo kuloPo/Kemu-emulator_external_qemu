@@ -96,8 +96,8 @@ int android_adb_server_init(int port) {
     return 0;
 }
 
-int android_get_jdwp_port() {
-    return sGlobals->hostListener.jdwpPort();
+int android_init_jdwp_port() {
+    return sGlobals->hostListener.initJdwpPort();
 }
 
 void android_adb_server_undo_init(void) {

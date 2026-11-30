@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace android {
 namespace emulation {
@@ -144,6 +145,26 @@ bool AdbHostServer::notify(int adbEmulatorPort, int adbClientPort) {
     // Send the special message
     auto message = StringFormat("host:emulator:%d", adbEmulatorPort);
     return sendMessage(socket.get(), message);
+}
+
+bool AdbHostServer::reconnectDeviceTracker(int adbClientPort, ScopedSocket& tracker) {
+    if (tracker.valid()) {
+        // Only the lifetime of the daemon matters here. Drain any device list
+        // updates so that EOF becomes visible when the daemon exits.
+        char updates[4096];
+        const auto size = android::base::socketRecv(tracker.get(), updates, sizeof(updates));
+        if (size > 0 || (size < 0 && (errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR))) {
+            return false;
+        }
+        tracker.close();
+    }
+    auto socket = connectToAdbServer(adbClientPort);
+    if (!socket.valid() || !sendMessage(socket.get(), "host:track-devices")) {
+        return false;
+    }
+    android::base::socketSetNonBlocking(socket.get());
+    tracker = std::move(socket);
+    return true;
 }
 
 int AdbHostServer::getClientPort() {

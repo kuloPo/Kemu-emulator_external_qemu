@@ -16,23 +16,15 @@
 #include "aemu/base/Log.h"
 #include "aemu/base/logging/Log.h"
 #include "aemu/base/sockets/ScopedSocket.h"
-#include "aemu/base/sockets/SocketUtils.h"
 #include "android/emulation/AdbHostServer.h"
 #include "android/emulation/AdbTypes.h"
+#include "android/network/LoopbackMode.h"
 
 #include <memory>
 #include <vector>
 
 namespace android {
 namespace emulation {
-
-static bool systemSupportsIPv4() {
-    int socket = base::socketCreateTcp4();
-    if (socket < 0 && errno == EAFNOSUPPORT)
-        return false;
-    base::socketClose(socket);
-    return true;
-}
 
 using android::base::AsyncSocketServer;
 using android::base::ScopedSocket;
@@ -43,29 +35,13 @@ bool AdbHostListener::reset(int adbPort) {
         mJdwpServer.reset();
     } else if (!mRegularAdbServer || adbPort != mRegularAdbServer->port()) {
         CHECK(adbPort < 65536);
-        AsyncSocketServer::LoopbackMode mode =
-            AsyncSocketServer::kIPv4AndOptionalIPv6;
-        if (!systemSupportsIPv4()) {
-            mode = AsyncSocketServer::kIPv6;
-        }
+        const auto mode = emulatorLoopbackMode();
         mRegularAdbServer = AsyncSocketServer::createTcpLoopbackServer(
                 adbPort,
                 [this](int socket) {
                     return onHostServerConnection(socket, AdbPortType::RegularAdb);
                 },
                 mode, android::base::ThreadLooper::get());
-        if (!mJdwpServer) {
-            mJdwpServer = AsyncSocketServer::createTcpLoopbackServer(
-                    0,  // Get a random port
-                    [this](int socket) {
-                        return onHostServerConnection(socket, AdbPortType::Jdwp);
-                    },
-                    mode, android::base::ThreadLooper::get());
-            if (!mJdwpServer) {
-                dwarning("jdwp port creation fails,"
-                        " Icebox will not work.");
-            }
-        }
         // Don't start listening until startListening() is called.
         if (!mRegularAdbServer) {
             // This can happen when the emulator is probing for a free port
@@ -74,6 +50,22 @@ bool AdbHostListener::reset(int adbPort) {
         }
     }
     return true;
+}
+
+int AdbHostListener::initJdwpPort() {
+    if (!mJdwpServer) {
+        mJdwpServer = AsyncSocketServer::createTcpLoopbackServer(
+                0,
+                [this](int socket) {
+                    return onHostServerConnection(socket, AdbPortType::Jdwp);
+                },
+                emulatorLoopbackMode(), android::base::ThreadLooper::get());
+        if (!mJdwpServer) {
+            dwarning("Cannot allocate JDWP port for Icebox.");
+            return -1;
+        }
+    }
+    return mJdwpServer->port();
 }
 
 void AdbHostListener::startListening() {

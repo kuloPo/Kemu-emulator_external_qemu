@@ -12,6 +12,7 @@
 #pragma once
 
 #include "aemu/base/Optional.h"
+#include "aemu/base/sockets/ScopedSocket.h"
 
 
 namespace android {
@@ -27,6 +28,10 @@ struct AdbHostServer {
     // unit-testing, this should be the result of getClientPort(). Return true
     // on success, false/errno on error.
     static bool notify(int adbEmulatorPort, int adbClientPort);
+
+    // Keep a device-tracking connection to the host daemon. Returns true when
+    // a new connection was established and the emulator should advertise again.
+    static bool reconnectDeviceTracker(int adbClientPort, base::ScopedSocket& tracker);
 
     // Default ADB client port value.
     static constexpr int kDefaultAdbClientPort = 5037;

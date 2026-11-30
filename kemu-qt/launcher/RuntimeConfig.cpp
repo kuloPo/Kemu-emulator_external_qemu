@@ -156,7 +156,7 @@ std::vector<std::wstring> RuntimeConfig::arguments() const {
     std::wstring features = L"GuestAngle,VulkanBatchedDescriptorSetUpdate,";
     features += imageEncryptionEnabled(images) ? L"EncryptUserData" : L"-EncryptUserData";
     features += appTabs ? L",MultiDisplay" : L",-MultiDisplay";
-    std::vector<std::wstring> result{L"-avd", L"kemu", L"-sysdir", images.wstring(), L"-port", L"5554",
+    std::vector<std::wstring> result{L"-avd", L"kemu", L"-sysdir", images.wstring(),
             L"-cores", std::to_wstring(performance.cores), L"-memory", std::to_wstring(performance.ramGb * 1024), L"-gpu", L"auto", L"-no-snapshot",
             L"-no-boot-anim", L"-no-metrics", L"-crash-report-mode", L"never",
             L"-selinux", L"permissive",

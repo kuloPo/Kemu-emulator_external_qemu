@@ -30,6 +30,7 @@ extern "C" {
 
 #include <assert.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <chrono>
@@ -388,6 +389,11 @@ int qemu_setup_grpc() {
 
     int grpc_start = android_serial_number_port + 3000;
     int grpc_end = grpc_start + 1000;
+    if (grpc_end > UINT16_MAX + 1) {
+        // Ask the OS for a port when the usual gRPC range would overflow.
+        grpc_start = 0;
+        grpc_end = 1;
+    }
     bool has_grpc_flag =
             getConsoleAgents()->settings->android_cmdLineOptions()->grpc;
     std::string address = "[::1]";

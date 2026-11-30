@@ -81,7 +81,7 @@ if(WINDOWS_MSVC_X86_64)
     target_compile_features(Kemu PRIVATE cxx_std_17)
     target_compile_definitions(Kemu PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(Kemu PRIVATE resources)
-    target_link_libraries(Kemu PRIVATE user32 ws2_32)
+    target_link_libraries(Kemu PRIVATE user32)
     set_target_properties(Kemu PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
     android_license(TARGET Kemu LIBNAME Kemu
         URL "https://github.com/kuloPo/Kemu-emulator_external_qemu"

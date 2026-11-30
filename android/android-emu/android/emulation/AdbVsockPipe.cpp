@@ -10,6 +10,7 @@
 // GNU General Public License for more details.
 
 #include "aemu/base/async/ThreadLooper.h"
+#include "android/emulation/AdbHostServer.h"
 #include "android/emulation/AdbHostScreencap.h"
 #include "android/emulation/AdbHub.h"
 #include "android/emulation/AdbMessageSniffer.h"
@@ -416,6 +417,8 @@ void AdbVsockPipe::Service::pollGuestAdbdThreadLoop() {
 
     AdbdAliveCallbacks adbdAliveCallbacks;
     State state = State::NotAlive;
+    const int adbClientPort = AdbHostServer::getClientPort();
+    base::ScopedSocket deviceTracker;
 
     while (mGuestAdbdPollingThreadRunning) {
         using namespace std::chrono_literals;
@@ -440,7 +443,9 @@ void AdbVsockPipe::Service::pollGuestAdbdThreadLoop() {
                     needNotifyAdbServer = mPipes.empty();
                 }
 
-                if (needNotifyAdbServer) {
+                // Direct emulator connections can outlive the host ADB daemon.
+                if (needNotifyAdbServer ||
+                    (adbClientPort > 0 && AdbHostServer::reconnectDeviceTracker(adbClientPort, deviceTracker))) {
                     mHostAgent->notifyServer();
                 }
             } else {

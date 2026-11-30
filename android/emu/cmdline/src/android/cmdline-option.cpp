@@ -363,8 +363,8 @@ bool android_parse_port_option(const char* port_string,
     char* end;
     errno = 0;
     int port = strtol(port_string, &end, 0);
-    if (end == NULL || *end || errno || port < 1 || port > UINT16_MAX) {
-        derror("option -port must be followed by an integer. "
+    if (end == NULL || *end || errno || port < 1 || port >= UINT16_MAX) {
+        derror("option -port must be followed by an integer in 1..65534. "
                "'%s' is not a valid input.", port_string);
         return false;
     }

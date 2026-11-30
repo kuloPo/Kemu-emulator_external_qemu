@@ -1142,16 +1142,13 @@ static void
 help_port(stralloc_t*  out)
 {
     PRINTF(
-    "  at startup, the emulator tries to bind its control console at a free port\n"
-    "  starting from 5554, in increments of two (i.e. 5554, then 5556, 5558, etc..)\n"
-    "  this allows several emulator instances to run concurrently on the same\n"
-    "  machine, each one using a different console port number.\n\n"
+    "  at startup, the emulator uses the first available console/ADB port pair,\n"
+    "  starting at 5554/5555 and increasing by two through 65534/65535.\n\n"
 
     "  use '-port <port>' to force an emulator instance to use a given console port\n\n"
 
-    "  note that <port> must be an *even* integer between 5554 and 5584 included.\n"
-    "  <port>+1 must also be free and will be reserved for ADB. if any of these\n"
-    "  ports is already used, the emulator will fail to start.\n\n" );
+    "  <port> must be in 1..65534. Both <port> and <port>+1 must be free.\n"
+    "  The emulator uses <port>+1 for ADB.\n\n" );
 }
 
 static void

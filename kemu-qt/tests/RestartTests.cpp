@@ -22,7 +22,7 @@ static std::string read(const fs::path& file) {
 struct Socket {
     SOCKET handle = INVALID_SOCKET;
     ~Socket() { if (handle!=INVALID_SOCKET) closesocket(handle); }
-    void listenOn(int port) {
+    int listenOn(int port) {
         handle=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
         require(handle!=INVALID_SOCKET,"Cannot create test socket");
         BOOL exclusive=TRUE;
@@ -31,6 +31,9 @@ struct Socket {
         require(bind(handle,reinterpret_cast<sockaddr*>(&address),sizeof(address))==0,"Test emulator port is occupied");
         require(listen(handle,1)==0,"Cannot listen on test port");
         require(SetHandleInformation(reinterpret_cast<HANDLE>(handle),HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT),"Cannot mark test socket inheritable");
+        int length = sizeof(address);
+        require(getsockname(handle,reinterpret_cast<sockaddr*>(&address),&length)==0,"Cannot read test port");
+        return ntohs(address.sin_port);
     }
 };
 struct Handle {
@@ -67,7 +70,9 @@ int main(int argc,char** argv) {
         }
         if (self.filename()==L"qemu-system-x86_64.exe") {
             const auto root=self.parent_path().parent_path().parent_path();
-            Socket console,adb; console.listenOn(5554); adb.listenOn(5555);
+            Socket console,adb;
+            console.listenOn(std::stoi(read(root/"console-port")));
+            adb.listenOn(std::stoi(read(root/"adb-port")));
             const auto mutex=QString::fromStdString(read(root/"lease-name")).toStdWString();
             Handle inherited{OpenMutexW(SYNCHRONIZE,FALSE,mutex.c_str())};
             require(!inherited.value,"Restart retained the old emulator instance lease");
@@ -82,7 +87,9 @@ int main(int argc,char** argv) {
         }
         if (args.value(1)=="--old-emulator") {
             const fs::path root(args.at(2).toStdWString());
-            Socket console,adb; console.listenOn(5554); adb.listenOn(5555);
+            Socket console,adb;
+            write(root/"console-port",std::to_string(console.listenOn(0)));
+            write(root/"adb-port",std::to_string(adb.listenOn(0)));
             const auto mutex=L"Local\\KemuRestartTest-"+std::to_wstring(GetCurrentProcessId());
             SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
             Handle lease{CreateMutexW(&security,FALSE,mutex.c_str())}; require(lease.value,"Cannot create test instance lease");

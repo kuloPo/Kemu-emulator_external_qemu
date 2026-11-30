@@ -1,4 +1,3 @@
-#include <winsock2.h>
 #include <windows.h>
 #include "RuntimeConfig.h"
 #include "StorageConfig.h"
@@ -40,24 +39,6 @@ bool activate(const std::wstring& name) {
     if (IsIconic(search.found)) ShowWindow(search.found, SW_RESTORE);
     SetForegroundWindow(search.found);
     return true;
-}
-void checkPorts() {
-    WSADATA data{};
-    if (WSAStartup(MAKEWORD(2,2), &data)) throw std::runtime_error("Cannot initialize network");
-    bool available = true;
-    for (int port : {5554, 5555}) {
-        const SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        BOOL exclusive = TRUE;
-        setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = htons(u_short(port));
-        if (bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address))) available = false;
-        closesocket(sock);
-    }
-    WSACleanup();
-    if (!available) throw std::runtime_error("Emulator ports 5554/5555 are in use. Close the existing instance first.");
 }
 void moveDisk(const kemu::RuntimeConfig& config, HANDLE lease) {
     if (!kemu::fs::exists(kemu::storage::moveRequestPath(config.avdRoot))) return;
@@ -107,7 +88,6 @@ int launch() {
         return 0;
     }
     config.validate();
-    checkPorts();
     config.prepare();
     if (const auto capacity = kemu::storage::applyGrowth(config.avdRoot)) {
         kemu::updateIni(config.avdRoot / "kemu.avd/config.ini",

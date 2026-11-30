@@ -28,6 +28,8 @@ TEST(CmdLineOptions, parsePort) {
         {"5553", true, 5553, 5554},  // Port below lower bound of 5554.
         {"6000", true, 6000, 6001},  // Port above upper bound.
         {"6001", true, 6001, 6002},  // Even port above range
+        {"65534", true, 65534, 65535},
+        {"65535", false, 0, 0},
         {"foo", false, 0, 0},
         {"5554trailingText", false, 0, 0},
         {"", false, 0, 0},

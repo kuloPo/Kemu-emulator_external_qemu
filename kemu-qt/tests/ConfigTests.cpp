@@ -110,6 +110,10 @@ static void checkEngineDiscovery(const kemu::fs::path& temporary) {
     // A complete runtime must validate without any external build-script marker.
     installed.validate();
     const auto arguments = installed.arguments();
+    for (const auto* option : {L"-port", L"-ports"}) {
+        require(std::find(arguments.begin(), arguments.end(), option) == arguments.end(),
+                "The engine must be free to select an available console/ADB port pair");
+    }
     require(arguments.size() > 3 && arguments[2] == L"-sysdir" &&
             arguments[3] == (release / "system-img").wstring(), "engine must receive the system-img directory");
     require(arguments[arguments.size() - 2] == L"-feature" &&
@@ -324,7 +328,9 @@ int main(int argc, char** argv) {
         kemu::fs::create_directories(config.images);
         std::ofstream(config.images / "advancedFeatures.ini") << "EncryptUserData=off\n";
         const auto args = config.arguments();
-        require(args[7] == L"1" && args[9] == L"4096", "Performance launch arguments were not applied");
+        const std::vector<std::wstring> performanceArgs{L"-cores", L"1", L"-memory", L"4096"};
+        require(std::search(args.begin(), args.end(), performanceArgs.begin(), performanceArgs.end()) != args.end(),
+                "Performance launch arguments were not applied");
         std::ofstream(performanceFile) << "[performance]\ncores=999999\nramGb=999999\nwidth=0\nfps=0\nresolution=4\nfpsMode=3\nportrait=1\n";
         const auto limited = kemu::PerformanceConfig::load(performanceFile);
         require(limited.cores == kemu::hostCpuCount() && limited.ramGb == kemu::hostRamGb() && limited.width == 320 && limited.fps == 1, "Host limits were not enforced");

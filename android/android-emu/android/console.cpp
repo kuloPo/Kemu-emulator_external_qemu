@@ -47,6 +47,7 @@
 #include "android/network/constants.h"
 #include "android/network/control.h"
 #include "android/network/globals.h"
+#include "android/network/LoopbackMode.h"
 #include "android/network/wifi.h"
 #include "android/recording/screen-recorder-constants.h"
 #include "android/shaper.h"
@@ -906,28 +907,34 @@ int android_console_start(int control_port,
         free(emulator_console_auth_token_path);
     }
 
-    Socket fd4 = socket_loopback4_server(control_port, SOCKET_STREAM);
-    Socket fd6 = socket_loopback6_server(control_port, SOCKET_STREAM);
-
-    if (fd4 < 0 && fd6 < 0) {
-        // Could not bind to either IPv4 or IPv6 interface?
-        perror("bind");
+    using android::base::AsyncSocketServer;
+    using android::base::ScopedSocket;
+    const auto mode = android::emulation::emulatorLoopbackMode();
+    if (mode == AsyncSocketServer::kNone)
         return -1;
+    ScopedSocket fd4, fd6;
+    if (mode & AsyncSocketServer::kIPv4) {
+        fd4.reset(socket_loopback4_server(control_port, SOCKET_STREAM));
+        if (!fd4.valid()) return -1;
+    }
+    if (mode & AsyncSocketServer::kIPv6) {
+        fd6.reset(socket_loopback6_server(control_port, SOCKET_STREAM));
+        if (!fd6.valid()) return -1;
     }
 
     global->looper = looper_getForThread();
-    if (fd4 >= 0) {
+    if (fd4.valid()) {
         global->listen4_loopio =
-                loopIo_new(global->looper, fd4, control_global_accept4, global);
+                loopIo_new(global->looper, fd4.release(), control_global_accept4, global);
         loopIo_wantRead(global->listen4_loopio);
         loopIo_dontWantWrite(global->listen4_loopio);
     } else {
         global->listen4_loopio = NULL;
     }
 
-    if (fd6 >= 0) {
+    if (fd6.valid()) {
         global->listen6_loopio =
-                loopIo_new(global->looper, fd6, control_global_accept6, global);
+                loopIo_new(global->looper, fd6.release(), control_global_accept6, global);
         loopIo_wantRead(global->listen6_loopio);
         loopIo_dontWantWrite(global->listen6_loopio);
     } else {

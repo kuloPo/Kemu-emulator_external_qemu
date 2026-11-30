@@ -66,14 +66,8 @@ public:
 
     // Return the ADB client port used by this listener.
     int clientPort() const { return mAdbClientPort; }
-    // Return the JDWP port
-    int jdwpPort() const {
-        if (mJdwpServer) {
-            return mJdwpServer->port();
-        } else {
-            return -1;
-        }
-    }
+    // Allocate the JDWP port after the console and ADB listeners are bound.
+    int initJdwpPort();
 
     // Set the AdbGuestAgent to use at runtime. Its onHostConnection()
     // method will be called when the ADB server connects after a call

@@ -52,6 +52,29 @@ TEST(AdbHostServer, notify) {
     EXPECT_STREQ(kExpected.data(), serverThread.view().data());
 }
 
+TEST(AdbHostServer, trackerReconnectsAfterDaemonDisconnects) {
+    ScopedSocket server(base::socketTcp4LoopbackServer(0));
+    ASSERT_TRUE(server.valid());
+    const int port = base::socketGetPort(server.get());
+    ScopedSocket tracker;
+    ASSERT_TRUE(AdbHostServer::reconnectDeviceTracker(port, tracker));
+    ScopedSocket peer(base::socketAcceptAny(server.get()));
+    ASSERT_TRUE(peer.valid());
+    constexpr std::string_view request = "0012host:track-devices";
+    char received[request.size()];
+    ASSERT_TRUE(base::socketRecvAll(peer.get(), received, sizeof(received)));
+    EXPECT_EQ(request, std::string_view(received, sizeof(received)));
+    EXPECT_FALSE(AdbHostServer::reconnectDeviceTracker(port, tracker));
+    ASSERT_TRUE(base::socketSendAll(peer.get(), "OKAY0000", 8));
+    EXPECT_FALSE(AdbHostServer::reconnectDeviceTracker(port, tracker));
+    peer.close();
+    for (int i = 0; i < 100; ++i) {
+        if (AdbHostServer::reconnectDeviceTracker(port, tracker)) return;
+        base::Thread::sleepMs(10);
+    }
+    FAIL() << "Tracker did not reconnect";
+}
+
 TEST(AdbHostServer, getClientPortDefault) {
     TestSystem testSystem("/bin", 32);
     const int expected = AdbHostServer::kDefaultAdbClientPort;

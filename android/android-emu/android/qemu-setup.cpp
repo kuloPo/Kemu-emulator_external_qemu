@@ -319,27 +319,25 @@ static bool setup_console_and_adb_ports(int console_port,
                                         int adb_port,
                                         bool legacy_adb,
                                         const AndroidConsoleAgents* agents) {
-    bool register_adb_service = false;
-
     if (legacy_adb) {
-        agents->net->slirpRedir(false, adb_port, 5555);
+        if (!agents->net->slirpRedir(false, adb_port, 5555)) {
+            return false;
+        }
     } else {
         if (android_adb_server_init(adb_port) < 0) {
             return false;
         }
-        android::icebox::set_jdwp_port(android_get_jdwp_port());
-        register_adb_service = true;
     }
     if (qemu_android_console_start(console_port, agents) < 0) {
         if (legacy_adb) {
             agents->net->slirpUnredir(false, adb_port);
         } else {
-            register_adb_service = false;
             android_adb_server_undo_init();
         }
         return false;
     }
-    if (register_adb_service) {
+    if (!legacy_adb) {
+        android::icebox::set_jdwp_port(android_init_jdwp_port());
         android_adb_service_init();
     }
     return true;
@@ -360,56 +358,40 @@ bool android_ports_setup(const AndroidConsoleAgents* agents, bool isQemu2) {
         return false;
     }
 
-    int tries = MAX_ANDROID_EMULATORS;
-    int success = 0;
     int adb_port = -1;
     int base_port = ANDROID_CONSOLE_BASEPORT;
     bool legacy_adb =
             avdInfo_getAdbdCommunicationMode(getConsoleAgents()->settings->avdInfo(), isQemu2) ==
             ADBD_COMMUNICATION_MODE_LEGACY;
-    if (android_op_ports) {
-        int console_port = -1;
-        if (!android_parse_ports_option(android_op_ports, &console_port,
-                                        &adb_port)) {
+    if (android_op_port || android_op_ports) {
+        const bool parsed = android_op_ports
+                ? android_parse_ports_option(android_op_ports, &base_port, &adb_port)
+                : android_parse_port_option(android_op_port, &base_port, &adb_port);
+        if (!parsed) {
             return false;
         }
 
-        setup_console_and_adb_ports(console_port, adb_port, legacy_adb, agents);
-
-        base_port = console_port;
+        if (!setup_console_and_adb_ports(base_port, adb_port, legacy_adb, agents)) {
+            derror("Cannot bind emulator console/ADB ports %d/%d.", base_port, adb_port);
+            return false;
+        }
     } else {
-        if (android_op_port) {
-            if (!android_parse_port_option(android_op_port, &base_port,
-                                           &adb_port)) {
-                return false;
-            }
-            tries = 1;
-        }
-
-        // TODO(pprabhu): Is this loop lying?
-        for (; tries > 0; tries--, base_port += 2) {
-            /* setup first redirection for ADB, the Android Debug Bridge */
+        for (; base_port < UINT16_MAX; base_port += 2) {
             adb_port = base_port + 1;
-
-            if (!setup_console_and_adb_ports(base_port, adb_port, legacy_adb,
-                                             agents)) {
-                continue;
+            if (setup_console_and_adb_ports(base_port, adb_port, legacy_adb, agents)) {
+                break;
             }
-
-            D("control console listening on port %d, ADB on port %d", base_port,
-              adb_port);
-            success = 1;
-            break;
         }
 
-        if (!success) {
-            derror("It seems too many emulator instances are running on "
-                   "this machine. Aborting.");
+        if (base_port >= UINT16_MAX) {
+            derror("No available emulator console/ADB port pair in %d-%d.",
+                   ANDROID_CONSOLE_BASEPORT, UINT16_MAX);
             return false;
         }
     }
 
     /* Save base port and ADB port. */
+    D("control console listening on port %d, ADB on port %d", base_port, adb_port);
     android_base_port = base_port;
     android_adb_port = adb_port;
     android_serial_number_port = adb_port - 1;
@@ -477,7 +459,9 @@ bool android_emulation_setup(const AndroidConsoleAgents* agents, bool isQemu2) {
          */
         android_adb_server_notify(android_adb_port);
 
-        android_validate_ports(android_base_port, android_adb_port);
+        if (android_op_port || android_op_ports) {
+            android_validate_ports(android_base_port, android_adb_port);
+        }
     }
 
     if (android_op_report_console) {
