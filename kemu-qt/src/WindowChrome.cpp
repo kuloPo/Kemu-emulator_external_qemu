@@ -284,6 +284,7 @@ WindowChrome::WindowChrome(EmulatorContainer* container, EmulatorQtWindow* displ
     mFrameRate->setStyleSheet("#KemuFrameRate { color: #b8f59b; background: #15191f; padding: 4px 8px; }");
     mFrameRate->setFont(uiFont(10, QFont::DemiBold));
     mFrameRate->hide();
+    if (mTabs) connect(mTabs, &AppTabs::activeTabChanged, this, &WindowChrome::updateFrameRate);
     connect(&mFrameRatePoll, &QTimer::timeout, this, &WindowChrome::updateFrameRate);
     // Observe F11 before the focused child can forward it to Android.
     qApp->installEventFilter(this);
@@ -493,13 +494,16 @@ void WindowChrome::setShowFrameRate(bool show) {
     mFrameRatePoll.stop();
     mFrameRateMonitor.reset();
     mFrameRate->setText("FPS: --");
+    if (mTabs) mTabs->setFrameRateEnabled(show && !mClosing);
     if (show && !mClosing) mFrameRatePoll.start(1000);
     updateFrameRate();
 }
 
 void WindowChrome::updateFrameRate() {
     if (mFrameRatePoll.isActive() && mReady && !mClosing) {
-        if (!mFrameRateMonitor) {
+        if (mTabs) {
+            mFrameRate->setText(QString("FPS: %1").arg(mTabs->frameRate()));
+        } else if (!mFrameRateMonitor) {
             const auto& renderer = android_getOpenglesRenderer();
             if (renderer) mFrameRateMonitor = std::make_unique<FrameRateMonitor>(
                 renderer, getConsoleAgents()->settings->hw()->hw_lcd_vsync);

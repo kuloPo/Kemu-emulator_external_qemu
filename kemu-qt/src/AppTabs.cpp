@@ -173,6 +173,15 @@ void AppTabs::request(const char* operation, const QJsonObject& tab) {
     sendTabCommand(QJsonDocument(command).toJson(QJsonDocument::Compact).toStdString());
 }
 
+void AppTabs::setFrameRateEnabled(bool enabled) {
+    mFrameRateEnabled = enabled;
+    mFrameRateSlot = -1;
+    if (mEpoch.isEmpty()) return;
+    QJsonObject command{{"epoch", mEpoch}, {"op", "fps"}, {"enabled", enabled},
+                        {"seq", ++mSequence}};
+    sendTabCommand(QJsonDocument(command).toJson(QJsonDocument::Compact).toStdString());
+}
+
 AppTabs::~AppTabs() {
     cancelDesktopCheck();
     for (auto* thread : findChildren<QThread*>(QString(), Qt::FindDirectChildrenOnly)) thread->wait();
@@ -326,7 +335,11 @@ bool AppTabs::eventFilter(QObject* object, QEvent* event) {
 }
 
 void AppTabs::present(const QJsonObject& tab) {
-    mActive = tab.value("slot").toInt();
+    const int slot = tab.value("slot").toInt();
+    if (mActive != slot) {
+        mActive = slot;
+        emit activeTabChanged();
+    }
     mDesktop->setChecked(mActive == 0);
     mRotation = tab.value("rotation").toInt();
     if (mActive > 0) {
@@ -341,6 +354,7 @@ void AppTabs::receive() {
     if (packet->empty()) {
         mPendingSelect = -1;
         mEpoch.clear();
+        mFrameRateSlot = -1;
         mPresentation = {};
         mBar->hide();
         mDisplay->setTabInput(-1);
@@ -367,6 +381,10 @@ void AppTabs::receive() {
     if (tabsChanged) updateTabs(tabs);
     const auto audio = state.take("audio").toObject();
     if (tabsChanged || mAudio != audio) updateAudio(audio);
+    const auto fps = state.take("fps");
+    mFrameRateSlot = fps.isDouble() ? state.value("active").toInt(-1) : -1;
+    mFrameRate = fps.toInt();
+    if (reconnect && mFrameRateEnabled) setFrameRateEnabled(true);
     state.remove("seq");
     if (!reconnect && state == mPresentation) return;
     mPresentation = state;
