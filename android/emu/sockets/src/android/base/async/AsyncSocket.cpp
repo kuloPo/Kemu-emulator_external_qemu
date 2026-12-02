@@ -49,13 +49,13 @@ AsyncSocket::~AsyncSocket() {
 }
 
 AsyncSocket::AsyncSocket(Looper* looper, int port)
-    : mPort(port), mLooper(looper), mWriteQueue(WRITE_BUFFER_SIZE, mWriteQueueLock) {}
+    : mPort(port), mLooper(looper) {}
 
 AsyncSocket::AsyncSocket(Looper* looper, ScopedSocket socket)
     : mSocket(std::move(socket)),
       mPort(-1),
       mLooper(looper),
-      mWriteQueue(WRITE_BUFFER_SIZE, mWriteQueueLock) {
+      mWriteQueue(std::in_place) {
     socketSetNonBlocking(mSocket.get());
     mFdWatch = std::unique_ptr<Looper::FdWatch>(
             mLooper->createFdWatch(mSocket.get(), socket_watcher, this));
@@ -123,15 +123,19 @@ void AsyncSocket::wantWrite() {
 }
 
 ssize_t AsyncSocket::send(const char* buffer, uint64_t bufferSize) {
-    if (mDisposed || !mFdWatch) {
-        errno = ECONNRESET;
-        return -1;
-    }
     {
-        AutoLock alock(mWriteQueueLock);
-        if (mWriteQueue.pushLocked(std::string(buffer, bufferSize)) != BufferQueueResult::Ok) {
-            return 0;
+        std::unique_lock<std::mutex> lock(mWatchLock);
+        const auto generation = mConnectGeneration.load();
+        mSendBufferCv.wait(lock, [&] {
+            return mDisposed || !mWriteQueue || generation != mConnectGeneration ||
+                   bufferSize == 0 || mWriteQueue->size() < WRITE_BUFFER_SIZE;
+        });
+        if (mDisposed || !mWriteQueue || generation != mConnectGeneration) {
+            errno = ECONNRESET;
+            return -1;
         }
+        if (bufferSize == 0) return 0;
+        mWriteQueue->emplace_back(buffer, bufferSize);
         mSendBuffer += bufferSize;
     }
     VLOG(1) << "Pushed " << bufferSize;
@@ -140,34 +144,29 @@ ssize_t AsyncSocket::send(const char* buffer, uint64_t bufferSize) {
 }
 
 bool AsyncSocket::connected() {
-    return mFdWatch.get() != nullptr;
+    std::lock_guard<std::mutex> watchLock(mWatchLock);
+    return mWriteQueue.has_value();
 }
 
 void AsyncSocket::onWrite() {
-    if (!connected()) {
-        return;
+    std::unique_lock<std::mutex> lock(mWatchLock);
+    if (!mWriteQueue) return;
+    const auto before = mAsyncWriter.written();
+    const auto status = mAsyncWriter.run();
+    mSendBuffer -= mAsyncWriter.written() - before;
+    if (status == kAsyncCompleted) {
+        if (mWriteQueue->empty()) {
+            mFdWatch->dontWantWrite();
+        } else {
+            mWriteBuffer = std::move(mWriteQueue->front());
+            mWriteQueue->pop_front();
+            mAsyncWriter.reset(mWriteBuffer.data(), mWriteBuffer.size(), mFdWatch.get());
+        }
     }
-    auto delta = mAsyncWriter.written();
-    auto status = mAsyncWriter.run();
-    delta = mAsyncWriter.written() - delta;
-    {
-        std::unique_lock<std::mutex> lock(mSendBufferMutex);
-        mSendBuffer -= delta;
-        mSendBufferCv.notify_all();
-    }
-    switch (status) {
-        case kAsyncCompleted:
-            if (mWriteQueue.canPopLocked()) {
-                AutoLock alock(mWriteQueueLock);
-                if (mWriteQueue.popLocked(&mWriteBuffer) == BufferQueueResult::Ok) {
-                    mAsyncWriter.reset(mWriteBuffer.data(), mWriteBuffer.size(), mFdWatch.get());
-                }
-            }
-            return;
-        case kAsyncError:
-            return;
-        case kAsyncAgain:
-            return;
+    mSendBufferCv.notify_all();
+    if (status == kAsyncError) {
+        lock.unlock();
+        close();
     }
 }
 
@@ -191,7 +190,7 @@ void AsyncSocket::dispose() {
 
 // Wait at most duration for the send buffer to be cleared
 bool AsyncSocket::waitForSend(const std::chrono::milliseconds& rel_time) {
-    std::unique_lock<std::mutex> lock(mSendBufferMutex);
+    std::unique_lock<std::mutex> lock(mWatchLock);
     return mSendBufferCv.wait_for(lock, rel_time, [this] { return mSendBuffer == 0; });
 }
 
@@ -204,6 +203,11 @@ void AsyncSocket::close() {
         mPendingSocket.close();
         mWatchLockCv.notify_all();
         if (!mFdWatch) return;
+        mWriteQueue.reset();
+        mAsyncWriter.reset(nullptr, 0, nullptr);
+        mWriteBuffer.clear();
+        mSendBuffer = 0;
+        mSendBufferCv.notify_all();
     }
     scheduleCallback([this, generation]() {
         {
@@ -227,7 +231,7 @@ bool AsyncSocket::connect() {
     }
     {
         std::lock_guard<std::mutex> watchLock(mWatchLock);
-        if (connected()) return true;
+        if (mFdWatch) return mWriteQueue.has_value();
     }
 
     // A completed connection thread remains joinable until it is collected.
@@ -254,7 +258,7 @@ bool AsyncSocket::connectSync(std::chrono::milliseconds timeout) {
     } else {
         mWatchLockCv.wait_for(watchLock, timeout, done);
     }
-    return !mDisposed && !mConnecting && connected();
+    return !mDisposed && !mConnecting && mWriteQueue.has_value();
 }
 
 void AsyncSocket::connectToPort(uint64_t generation) {
@@ -289,6 +293,7 @@ void AsyncSocket::connectToPort(uint64_t generation) {
             mSocket = std::move(mPendingSocket);
             socketSetNonBlocking(mSocket.get());
             mFdWatch.reset(mLooper->createFdWatch(mSocket.get(), socket_watcher, this));
+            mWriteQueue.emplace();
             mFdWatch->wantRead();
         }
         if (mListener) {

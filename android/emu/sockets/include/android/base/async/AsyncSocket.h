@@ -15,21 +15,22 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include "aemu/base/async/AsyncSocketAdapter.h"
 #include "aemu/base/async/AsyncWriter.h"
 #include "aemu/base/async/Looper.h"
-#include "aemu/base/containers/BufferQueue.h"
 #include "aemu/base/sockets/ScopedSocket.h"
 #include "aemu/base/sockets/SocketUtils.h"
-#include "aemu/base/synchronization/Lock.h"
 
 namespace android {
 namespace base {
-using MessageQueue = BufferQueue<std::string>;
 
 /**
  * @brief An asynchronous socket implementation using Looper.
@@ -165,18 +166,14 @@ class AsyncSocket : public AsyncSocketAdapter {
     std::mutex mConnectThreadLock;
     std::unique_ptr<std::thread> mConnectThread;
 
-    // Queue of messages to be written.
-    MessageQueue mWriteQueue;
-    Lock mWriteQueueLock;
-
-    // Mutex for synchronizing access to the FdWatch.
+    // The watch and its pending writes belong to the same connection.
     std::mutex mWatchLock;
+    std::optional<std::deque<std::string>> mWriteQueue;
 
     // Condition variable for signaling changes in FdWatch state.
     std::condition_variable mWatchLockCv;
 
     // Condition variable for signaling changes in sendBuffer
-    std::mutex mSendBufferMutex;
     std::condition_variable mSendBufferCv;
     std::atomic<size_t> mSendBuffer{0};
 

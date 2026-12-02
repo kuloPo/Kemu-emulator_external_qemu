@@ -153,6 +153,56 @@ TEST_F(AsyncSocketTest, ReconnectAfterPeerDisconnect) {
     EXPECT_EQ(20, mConnections.load());
 }
 
+TEST_F(AsyncSocketTest, ReconnectStartsWithEmptyWriterAndQueue) {
+    ASSERT_TRUE(mSocket->connectSync(5s));
+    auto firstPeer = acceptPeer();
+    ASSERT_GE(firstPeer.get(), 0);
+    mLooper->scheduleCallback([this] {
+        EXPECT_EQ(5, mSocket->send("first", 5));
+        mSocket->onWrite();  // Move the first message into the writer.
+        EXPECT_EQ(6, mSocket->send("second", 6));
+        mSocket->close();
+    });
+    ASSERT_TRUE(waitForClose(1));
+    ASSERT_EQ(0u, mSocket->sendBuffer());
+    EXPECT_TRUE(mSocket->waitForSend(0ms));
+    EXPECT_EQ(-1, mSocket->send("x", 1));
+
+    ASSERT_TRUE(mSocket->connectSync(5s));
+    auto secondPeer = acceptPeer();
+    ASSERT_GE(secondPeer.get(), 0);
+    ASSERT_EQ(1, mSocket->send("n", 1));
+    ASSERT_TRUE(mSocket->waitForSend(5s));
+    mSocket->close();
+    ASSERT_TRUE(waitForClose(2));
+    socketSetBlocking(secondPeer.get());
+    char byte = 0;
+    ASSERT_EQ(1, socketRecv(secondPeer.get(), &byte, 1));
+    EXPECT_EQ('n', byte);
+    EXPECT_EQ(0, socketRecv(secondPeer.get(), &byte, 1));
+}
+
+TEST_F(AsyncSocketTest, CloseReleasesSendersWaitingForQueueSpace) {
+    ASSERT_TRUE(mSocket->connectSync(5s));
+    auto peer = acceptPeer();
+    ASSERT_GE(peer.get(), 0);
+    PausedLooper paused(mLooper, [this] { mSocket->close(); });
+    for (int i = 0; i < 1024; ++i) {
+        ASSERT_EQ(1, mSocket->send("x", 1));
+    }
+    std::vector<std::future<ssize_t>> senders;
+    for (int i = 0; i < 3; ++i) {
+        senders.emplace_back(std::async(std::launch::async, [this] { return mSocket->send("y", 1); }));
+    }
+    for (auto& sender : senders) {
+        EXPECT_EQ(std::future_status::timeout, sender.wait_for(50ms));
+    }
+    paused.resume();
+    ASSERT_TRUE(waitForClose(1));
+    for (auto& sender : senders) EXPECT_EQ(-1, sender.get());
+    EXPECT_EQ(0u, mSocket->sendBuffer());
+}
+
 TEST_F(AsyncSocketTest, ConnectWhileConnectedKeepsConnection) {
     ASSERT_TRUE(mSocket->connectSync(5s));
     ScopedSocket peer(socketAcceptAny(mServer.get()));
